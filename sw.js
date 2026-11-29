@@ -18,7 +18,9 @@ self.addEventListener('fetch', (e) => {
   const req = e.request;
   if (req.method !== 'GET' || new URL(req.url).origin !== location.origin) return;
   const path = new URL(req.url).pathname;
-  const networkFirst = req.mode === 'navigate' || path.endsWith('/') || path.endsWith('index.html') || path.endsWith('plopi.js') || path.endsWith('version.json');
+  const networkFirst = req.mode === 'navigate' || path.endsWith('/') || path.endsWith('index.html') || path.endsWith('plopi.js') || path.endsWith('plopi-js.js') || path.endsWith('version.json')
+    // The JS build's Skia files keep the same name from one version to the next.
+    || path.endsWith('.mjs') || path.endsWith('skiko.wasm');
   if (networkFirst) {
     e.respondWith(fetch(req, { cache: 'no-cache' }).then((res) => { const copy = res.clone(); caches.open(CACHE).then((c) => c.put(req, copy)); return res; })
       .catch(() => caches.match(req, { ignoreSearch: true }).then((r) => r || caches.match('index.html'))));

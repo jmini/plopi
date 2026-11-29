@@ -125,8 +125,14 @@
   setTimeout(function () { if (document.getElementById('loading')) plopiFailed('timeout (45 s)'); }, 45000);
 
   var gc = typeof WebAssembly === 'object' && WebAssembly.validate(new Uint8Array([0,97,115,109,1,0,0,0,1,5,1,95,1,120,0]));
-  if (gc) {
-    var s = document.createElement('script'); s.src = 'plopi.js'; s.onerror = function () { plopiFailed('plopi.js not loaded'); }; document.body.appendChild(s);
+  // Two builds of the same app: Kotlin/Wasm (plopi.js, the normal one) and Kotlin/JS
+  // (plopi-js.js), for Safari versions that run Compose's WebAssembly without drawing anything
+  // (seen on an iPad 8). ?js=1 picks the JS one; it needs plain WebAssembly only (for Skia).
+  var useJs = /[?&]js=1/.test(location.search);
+  window.plopiEngine = useJs ? 'js' : 'wasm';
+  if (useJs || gc) {
+    var bundle = useJs ? 'plopi-js.js' : 'plopi.js';
+    var s = document.createElement('script'); s.src = bundle; s.onerror = function () { plopiFailed(bundle + ' not loaded'); }; document.body.appendChild(s);
   } else {
     document.getElementById('loading-text').style.display = 'none';
     document.getElementById('unsupported').style.display = 'block';
@@ -215,7 +221,7 @@
     }
     function buildReport() {
       var lines = [];
-      lines.push('Plopi ' + (window.plopiVersion || '?') + ' · ' + new Date().toISOString().slice(0, 16));
+      lines.push('Plopi ' + (window.plopiVersion || '?') + ' (' + window.plopiEngine + ') · ' + new Date().toISOString().slice(0, 16));
       lines.push(navigator.userAgent);
       lines.push('compose: ' + (window.plopiCompose || 'no layout reported'));
       lines.push('compose draw phase: ' + (window.plopiDraws ? window.plopiDraws + ' times, last at ' + window.plopiDrawSize + ' px' : 'never ran'));
