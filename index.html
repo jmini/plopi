@@ -218,6 +218,7 @@
       lines.push('Plopi ' + (window.plopiVersion || '?') + ' · ' + new Date().toISOString().slice(0, 16));
       lines.push(navigator.userAgent);
       lines.push('compose: ' + (window.plopiCompose || 'no layout reported'));
+      lines.push('compose draw phase: ' + (window.plopiDraws ? window.plopiDraws + ' times, last at ' + window.plopiDrawSize + ' px' : 'never ran'));
       lines.push('window ' + innerWidth + '×' + innerHeight + ' @' + devicePixelRatio + 'x · visual ' + (window.visualViewport ? Math.round(visualViewport.width) + '×' + Math.round(visualViewport.height) : '?') + ' · ' + document.visibilityState);
       lines.push('loading screen: ' + (document.getElementById('loading') ? 'still there' : 'removed') + ' · rAF frames ' + frames);
       lines.push('draw calls/s ' + rate);
