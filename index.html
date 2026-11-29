@@ -150,6 +150,31 @@
       var f = proto[m]; if (f) proto[m] = function () { draws++; return f.apply(this, arguments); };
     });
     if (proto) { var c0 = proto.clear; proto.clear = function () { clears++; return c0.apply(this, arguments); }; }
+    // Every WebGL call by name: shows how far the renderer gets (programs made? buffers filled?).
+    var calls = {};
+    if (proto) Object.getOwnPropertyNames(proto).forEach(function (m) {
+      if (m === 'constructor' || m === 'getError') return;
+      var d = Object.getOwnPropertyDescriptor(proto, m);
+      if (!d || typeof d.value !== 'function') return;
+      var f = proto[m];
+      proto[m] = function () { calls[m] = (calls[m] || 0) + 1; return f.apply(this, arguments); };
+    });
+    // A shader the GPU refuses makes Skia skip every draw: log the compiler's and linker's verdict.
+    if (proto) {
+      var cs0 = proto.compileShader, lp0 = proto.linkProgram, ge = proto.getError, failures = 0;
+      proto.compileShader = function (sh) {
+        var r = cs0.apply(this, arguments);
+        if (!this.getShaderParameter(sh, this.COMPILE_STATUS) && failures++ < 4) plog('shader compile FAILED: ' + this.getShaderInfoLog(sh) + ' | ' + String(this.getShaderSource(sh)).slice(0, 200));
+        return r;
+      };
+      proto.linkProgram = function (pr) {
+        var r = lp0.apply(this, arguments);
+        if (!this.getProgramParameter(pr, this.LINK_STATUS) && failures++ < 4) plog('program link FAILED: ' + this.getProgramInfoLog(pr));
+        return r;
+      };
+      var errors = 0;
+      window.plopiGlErrors = function (gl) { var e = ge.call(gl); if (e && errors++ < 6) plog('gl error 0x' + e.toString(16)); };
+    }
     var panel, lastDraws = 0, lastClears = 0, rate = '', frames = 0;
     (function raf() { frames++; requestAnimationFrame(raf); })();
     function report() {
@@ -158,6 +183,7 @@
       lines.push('window ' + innerWidth + '×' + innerHeight + ' @' + devicePixelRatio + 'x · visual ' + (window.visualViewport ? Math.round(visualViewport.width) + '×' + Math.round(visualViewport.height) : '?') + ' · ' + document.visibilityState);
       lines.push('loading screen: ' + (document.getElementById('loading') ? 'still there' : 'removed') + ' · rAF frames ' + frames);
       lines.push('draw calls/s ' + rate);
+      lines.push('webgl calls: ' + Object.keys(calls).sort(function (a, b) { return calls[b] - calls[a]; }).slice(0, 24).map(function (k) { return k + ' ' + calls[k]; }).join(', '));
       plopiCanvases.forEach(function (x, i) {
         var c = x.canvas, r = c.getBoundingClientRect(), gl = x.gl, cs = getComputedStyle(c);
         lines.push('canvas ' + i + ': buffer ' + c.width + '×' + c.height + ' · css ' + Math.round(r.width) + '×' + Math.round(r.height) + ' at ' + Math.round(r.left) + ',' + Math.round(r.top) +
@@ -185,6 +211,7 @@
       panel.querySelector('#diag-text').textContent = report();
     }
     setInterval(function () {
+      if (window.plopiGlErrors) plopiCanvases.forEach(function (x) { plopiGlErrors(x.gl); });
       rate = (draws - lastDraws) + ' draws, ' + (clears - lastClears) + ' clears · since start ' + draws + ' draws, ' + clears + ' clears';
       lastDraws = draws; lastClears = clears;
       if (document.body) render();
