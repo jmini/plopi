@@ -132,15 +132,18 @@
     document.getElementById('unsupported').style.display = 'block';
     document.querySelector('#loading .mark').style.animation = 'none';
   }
-  // Sound needs an AudioContext created or resumed during a touch on iOS: do it on the first one.
+  // Sound needs an AudioContext created or resumed during a touch on iOS. Every touch checks it:
+  // iOS stops it ("interrupted", not only "suspended") when the app goes to the background or a
+  // call comes in, and only some touch events count as a gesture, depending on the version.
   function unlockAudio() {
     try {
       var C = window.AudioContext || window.webkitAudioContext;
-      if (C && !window.plopiAudio) window.plopiAudio = new C();
-      if (window.plopiAudio && window.plopiAudio.state === 'suspended') window.plopiAudio.resume();
+      if (C && (!window.plopiAudio || window.plopiAudio.state === 'closed')) window.plopiAudio = new C();
+      if (window.plopiAudio && window.plopiAudio.state !== 'running') window.plopiAudio.resume().catch(function () {});
     } catch (e) {}
   }
-  document.addEventListener('pointerdown', unlockAudio, { capture: true });
+  ['pointerdown', 'pointerup', 'touchend', 'click'].forEach(function (k) { document.addEventListener(k, unlockAudio, { capture: true, passive: true }); });
+  document.addEventListener('visibilitychange', function () { if (!document.hidden && window.plopiAudio) unlockAudio(); });
   if (/[?&]diag=1/.test(location.search)) startDiagPanel();
   function startDiagPanel() {
     // Count draw calls per second: zero means the renderer is not drawing at all.
@@ -158,6 +161,26 @@
       if (!d || typeof d.value !== 'function') return;
       var f = proto[m];
       proto[m] = function () { calls[m] = (calls[m] || 0) + 1; return f.apply(this, arguments); };
+    });
+    // What Skia asks the GPU while it sets itself up, with the answers: one odd answer and it
+    // gives up before making a single shader.
+    var queries = [], inReport = false;
+    function short(v) {
+      if (v === null || v === undefined) return String(v);
+      if (typeof v === 'object') return v.length !== undefined ? '[' + Array.prototype.slice.call(v, 0, 4).join(',') + (v.length > 4 ? ',…' : '') + ']' : (v.constructor && v.constructor.name) || 'object';
+      return String(v).slice(0, 60);
+    }
+    if (proto) ['getParameter', 'getExtension', 'getShaderPrecisionFormat', 'getSupportedExtensions', 'getContextAttributes'].forEach(function (m) {
+      var f = proto[m];
+      proto[m] = function () {
+        var r = f.apply(this, arguments);
+        if (queries.length < 120 && !inReport) {
+          var a = Array.prototype.map.call(arguments, function (x) { return typeof x === 'number' ? '0x' + x.toString(16) : String(x); }).join(',');
+          var out = m === 'getShaderPrecisionFormat' && r ? r.rangeMin + '/' + r.rangeMax + '/' + r.precision : m === 'getSupportedExtensions' && r ? r.length + ' ext' : short(r);
+          queries.push(m.replace('get', '') + '(' + a + ')=' + out);
+        }
+        return r;
+      };
     });
     // A shader the GPU refuses makes Skia skip every draw: log the compiler's and linker's verdict.
     if (proto) {
@@ -178,11 +201,18 @@
     var panel, lastDraws = 0, lastClears = 0, rate = '', frames = 0;
     (function raf() { frames++; requestAnimationFrame(raf); })();
     function report() {
+      inReport = true;
+      try { return buildReport(); } finally { inReport = false; }
+    }
+    function buildReport() {
       var lines = [];
+      lines.push('Plopi ' + (window.plopiVersion || '?') + ' · ' + new Date().toISOString().slice(0, 16));
       lines.push(navigator.userAgent);
       lines.push('window ' + innerWidth + '×' + innerHeight + ' @' + devicePixelRatio + 'x · visual ' + (window.visualViewport ? Math.round(visualViewport.width) + '×' + Math.round(visualViewport.height) : '?') + ' · ' + document.visibilityState);
       lines.push('loading screen: ' + (document.getElementById('loading') ? 'still there' : 'removed') + ' · rAF frames ' + frames);
       lines.push('draw calls/s ' + rate);
+      var a = window.plopiAudio;
+      lines.push('audio: ' + (a ? a.state + ' · ' + a.sampleRate + ' Hz · time ' + a.currentTime.toFixed(1) + ' s' : 'not created (no touch yet)'));
       lines.push('webgl calls: ' + Object.keys(calls).sort(function (a, b) { return calls[b] - calls[a]; }).slice(0, 24).map(function (k) { return k + ' ' + calls[k]; }).join(', '));
       plopiCanvases.forEach(function (x, i) {
         var c = x.canvas, r = c.getBoundingClientRect(), gl = x.gl, cs = getComputedStyle(c);
@@ -198,7 +228,7 @@
       var top = document.elementFromPoint(innerWidth / 2, innerHeight / 2);
       lines.push('element at centre: ' + (top ? top.tagName + (top.id ? '#' + top.id : '') : 'none'));
       lines.push('--- log');
-      return lines.concat(plopiLog).join('\n');
+      return lines.concat(plopiLog, ['--- gpu queries (' + queries.length + ')'], queries).join('\n');
     }
     function render() {
       if (!panel) {
