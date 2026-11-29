@@ -126,17 +126,63 @@
 
   var gc = typeof WebAssembly === 'object' && WebAssembly.validate(new Uint8Array([0,97,115,109,1,0,0,0,1,5,1,95,1,120,0]));
   // Two builds of the same app: Kotlin/Wasm (plopi.js, the normal one) and Kotlin/JS
-  // (plopi-js.js), for Safari versions that run Compose's WebAssembly without drawing anything
-  // (seen on an iPad 8). ?js=1 picks the JS one; it needs plain WebAssembly only (for Skia).
-  var useJs = /[?&]js=1/.test(location.search);
-  window.plopiEngine = useJs ? 'js' : 'wasm';
+  // (plopi-js.js), which needs plain WebAssembly only (for Skia). The JS one is used:
+  // - with ?js=1;
+  // - when the browser has no WebAssembly GC (older browsers);
+  // - on a device where the Wasm build was seen not to draw (some Safari versions run Compose's
+  //   WebAssembly without any drawing reaching the screen, as on an iPad 8 with iPadOS 26). The
+  //   choice is remembered with the browser's user agent: after a browser update, Wasm is tried
+  //   again. ?wasm=1 forgets it and forces the Wasm build.
+  var ENGINE_KEY = 'plopi:engine';
+  var remembered = null;
+  try {
+    if (/[?&]wasm=1/.test(location.search)) localStorage.removeItem(ENGINE_KEY);
+    remembered = JSON.parse(localStorage.getItem(ENGINE_KEY) || 'null');
+  } catch (e) {}
+  var hasWasm = typeof WebAssembly === 'object';
+  var why = /[?&]js=1/.test(location.search) ? '?js=1'
+    : /[?&]wasm=1/.test(location.search) ? null
+    : !gc && hasWasm ? 'no Wasm GC'
+    : remembered && remembered.engine === 'js' && remembered.ua === navigator.userAgent ? 'Wasm did not draw here' : null;
+  var useJs = why !== null;
+  window.plopiEngine = useJs ? 'js (' + why + ')' : 'wasm';
   if (useJs || gc) {
     var bundle = useJs ? 'plopi-js.js' : 'plopi.js';
     var s = document.createElement('script'); s.src = bundle; s.onerror = function () { plopiFailed(bundle + ' not loaded'); }; document.body.appendChild(s);
+    if (!useJs) watchWasmDrawing();
   } else {
     document.getElementById('loading-text').style.display = 'none';
     document.getElementById('unsupported').style.display = 'block';
     document.querySelector('#loading .mark').style.animation = 'none';
+  }
+  // The symptom: the app has started and Compose has run its draw phase, yet no WebGL draw call
+  // has been made 3 s later (a working start makes dozens at once). Then switch to the JS build.
+  function watchWasmDrawing() {
+    var proto = window.WebGL2RenderingContext && WebGL2RenderingContext.prototype;
+    if (!proto) return;
+    window.plopiGlDraws = 0;
+    ['drawArrays', 'drawElements', 'drawArraysInstanced', 'drawElementsInstanced', 'drawRangeElements'].forEach(function (m) {
+      var f = proto[m]; if (f) proto[m] = function () { window.plopiGlDraws++; return f.apply(this, arguments); };
+    });
+    var since = 0, started = performance.now();
+    var timer = setInterval(function () {
+      if (window.plopiGlDraws > 0 || performance.now() - started > 60000) { clearInterval(timer); return; }
+      var ready = !document.getElementById('loading') && window.plopiDraws > 0 && !document.hidden;
+      since = ready ? since || performance.now() : 0;
+      if (since && performance.now() - since > 3000) {
+        clearInterval(timer);
+        plog('Wasm build drew nothing: switching to the JS build');
+        var kept = false;
+        try {
+          localStorage.setItem(ENGINE_KEY, JSON.stringify({ engine: 'js', ua: navigator.userAgent, at: new Date().toISOString() }));
+          kept = !!localStorage.getItem(ENGINE_KEY);
+        } catch (e) {}
+        // Without storage the choice cannot be remembered: say it in the address, or this would loop.
+        var search = location.search.replace(/([?&])wasm=1&?/, '$1').replace(/[?&]$/, '');
+        if (!kept) search += (search ? '&' : '?') + 'js=1';
+        location.replace(location.pathname + search);
+      }
+    }, 250);
   }
   // Sound needs an AudioContext created or resumed during a touch on iOS. Every touch checks it:
   // iOS stops it ("interrupted", not only "suspended") when the app goes to the background or a
