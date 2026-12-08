@@ -3,7 +3,7 @@
 // fetched network-first so an update arrives as soon as the device is online. Network-first means
 // revalidating with the server (cache: 'no-cache'): the browser's HTTP cache would otherwise answer
 // with the previous page and loader for up to ten minutes after a publication.
-const CACHE = 'plopi-v6';
+const CACHE = 'plopi-v7';
 const SHELL = ['./', 'index.html', 'plopi.js', 'version.json', 'manifest.webmanifest', 'icons/favicon.svg', 'icons/apple-touch-icon.png', 'icons/icon-192.png'];
 
 self.addEventListener('install', (e) => {
